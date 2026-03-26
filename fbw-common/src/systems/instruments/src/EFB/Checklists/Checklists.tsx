@@ -19,9 +19,7 @@ import { RootState, store, useAppDispatch, useAppSelector } from '../Store/store
 /**
  * @brief Get the relevant checklist indices based on the current flight phase.
  */
-export const getRelevantChecklistIndices = () => {
-  const { aircraftChecklists } = useAppSelector((state) => state.trackingChecklists);
-
+export const getRelevantChecklistIndices = (aircraftChecklists: ChecklistJsonDefinition[]) => {
   // | Value | Flight Phase     |
   // |-------|------------------|
   // | 0     |                  |
@@ -61,12 +59,18 @@ export const setAutomaticItemStates = (aircraftChecklists: ChecklistJsonDefiniti
   const checklists = (store.getState() as RootState).trackingChecklists.checklists;
 
   checklists.forEach((cl, currentChecklistIdx) => {
+    const aircraftChecklist = aircraftChecklists[currentChecklistIdx];
+
+    if (!aircraftChecklist) {
+      return;
+    }
+
     // leave completed checklists alone - as otherwise they would be reset everytime an item becomes uncompleted
     // iterate over all non-completed checklists and check all auto-checkable items
     if (cl.markedCompleted) return;
 
     // check all items in the current checklist if they are auto completed
-    aircraftChecklists[currentChecklistIdx].items.forEach((clItem, itemIdx) => {
+    aircraftChecklist.items.forEach((clItem, itemIdx) => {
       let isCompleted: boolean = false;
 
       // if the item is a line or subheader, mark it as completed as these do not have a relevant completion state
@@ -128,14 +132,22 @@ export const Checklists = () => {
   const { showModal } = useModals();
 
   useEffect(() => {
-    if (!autoFillChecklists) return;
-    setAutomaticItemStates(aircraftChecklists);
-  }, [selectedChecklistIndex, autoFillChecklists]);
+    if (selectedChecklistIndex >= aircraftChecklists.length && aircraftChecklists.length > 0) {
+      dispatch(setSelectedChecklistIndex(0));
+    }
+  }, [aircraftChecklists.length, dispatch, selectedChecklistIndex]);
 
-  const relevantChecklistIndices = getRelevantChecklistIndices();
+  useEffect(() => {
+    if (!autoFillChecklists || aircraftChecklists.length === 0) return;
+    setAutomaticItemStates(aircraftChecklists);
+  }, [selectedChecklistIndex, autoFillChecklists, aircraftChecklists]);
+
+  const relevantChecklistIndices = getRelevantChecklistIndices(aircraftChecklists);
   const firstRelevantUnmarkedIdx = checklists.findIndex(
     (cl, clIndex) => relevantChecklistIndices.includes(clIndex) && !cl.markedCompleted,
   );
+  const selectedChecklist = checklists[selectedChecklistIndex];
+  const selectedAircraftChecklist = aircraftChecklists[selectedChecklistIndex];
 
   /**
    * @brief Handles the click event for a checklist item.
@@ -150,8 +162,14 @@ export const Checklists = () => {
    * @param index - The index of the checklist tab.
    */
   const getTabClassName = (index: number) => {
+    const checklist = checklists[index];
+
+    if (!checklist) {
+      return 'bg-theme-accent border-2 border-theme-accent font-bold text-theme-text';
+    }
+
     const isChecklistCompleted = areAllChecklistItemsCompleted(index);
-    const isMarkedCompleted = checklists[index].markedCompleted;
+    const isMarkedCompleted = checklist.markedCompleted;
     const isSelected = index === selectedChecklistIndex;
     const isIndexRelevant = relevantChecklistIndices.includes(index);
     if (isSelected && isChecklistCompleted && isIndexRelevant) {
@@ -186,9 +204,13 @@ export const Checklists = () => {
         onConfirm={() => {
           checklists.forEach((cl, clIndex) => {
             cl.items.forEach((_, itemIdx) => {
-              if (autoFillChecklists && aircraftChecklists[clIndex].items[itemIdx].condition) {
+              const aircraftChecklist = aircraftChecklists[clIndex];
+              const aircraftChecklistItem = aircraftChecklist?.items[itemIdx];
+
+              if (autoFillChecklists && aircraftChecklistItem?.condition) {
                 return;
               }
+
               dispatch(
                 setChecklistItemCompletion({
                   checklistIndex: clIndex,
@@ -211,8 +233,12 @@ export const Checklists = () => {
    * of the entire checklist to false.
    */
   const handleResetChecklist = () => {
-    checklists[selectedChecklistIndex].items.forEach((_, itemIdx) => {
-      if (autoFillChecklists && aircraftChecklists[selectedChecklistIndex].items[itemIdx].condition) {
+    if (!selectedChecklist || !selectedAircraftChecklist) {
+      return;
+    }
+
+    selectedChecklist.items.forEach((_, itemIdx) => {
+      if (autoFillChecklists && selectedAircraftChecklist.items[itemIdx]?.condition) {
         return;
       }
       dispatch(
@@ -264,7 +290,13 @@ export const Checklists = () => {
           </button>
         </div>
 
-        <ChecklistPage />
+        {selectedChecklist && selectedAircraftChecklist ? (
+          <ChecklistPage />
+        ) : (
+          <div className="flex w-full items-center justify-center rounded-lg border-2 border-theme-accent p-8 text-center opacity-70">
+            Checklist data is still loading.
+          </div>
+        )}
       </div>
     </>
   );

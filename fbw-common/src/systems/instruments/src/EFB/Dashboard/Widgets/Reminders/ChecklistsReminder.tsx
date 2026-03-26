@@ -66,9 +66,9 @@ const ChecklistReminderCard = ({ checklist, checklistIndex, className }: Checkli
 };
 
 export const ChecklistsReminder = () => {
-  const { checklists } = useAppSelector((state) => state.trackingChecklists);
+  const { checklists, aircraftChecklists } = useAppSelector((state) => state.trackingChecklists);
 
-  const relevantChecklistIndices = getRelevantChecklistIndices();
+  const relevantChecklistIndices = getRelevantChecklistIndices(aircraftChecklists);
   const [relevantChecklists, setRelevantChecklists] = useState(
     [...checklists].filter((_, clIndex) => relevantChecklistIndices.includes(clIndex)),
   );
@@ -77,7 +77,7 @@ export const ChecklistsReminder = () => {
 
   useEffect(() => {
     setRelevantChecklists([...checklists].filter((_, clIndex) => relevantChecklistIndices.includes(clIndex)));
-  }, [flightPhase]);
+  }, [checklists, flightPhase, relevantChecklistIndices]);
 
   return (
     <RemindersSection title={t('Dashboard.ImportantInformation.Checklists.Title')} pageLinkPath="/checklists">

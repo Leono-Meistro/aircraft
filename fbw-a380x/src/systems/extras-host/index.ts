@@ -8,6 +8,7 @@ import {
   ExtrasSimVarPublisher,
   FlightDeckBounds,
   GPUManagement,
+  getSimBridgeUrl,
   GsxSimVarPublisher,
   GsxSyncA380X,
   GroundSupportPublisher,
@@ -19,6 +20,7 @@ import {
   PilotSeatManager,
   TelexCheck,
   PilotSeatPublisher,
+  RemoteClient,
 } from '@flybywiresim/fbw-sdk';
 
 import { PushbuttonCheck } from 'extras-host/modules/pushbutton_check/PushbuttonCheck';
@@ -104,6 +106,8 @@ class ExtrasHost extends BaseInstrument {
 
   private readonly gsxSync = new GsxSyncA380X(this.bus);
 
+  private readonly remoteClient: RemoteClient;
+
   /**
    * "mainmenu" = 0
    * "loading" = 1
@@ -135,6 +139,13 @@ class ExtrasHost extends BaseInstrument {
     this.keyInterceptor = new A380XKeyInterceptor(this.bus, this.notificationManager);
     this.versionCheck = new VersionCheck(aircraftProjectPrefix, this.bus);
     this.aircraftSync = new AircraftSync(aircraftProjectPrefix, this.bus);
+    this.remoteClient = new RemoteClient({
+      websocketUrl: () => `${getSimBridgeUrl().replace(/^http/, 'ws')}/interfaces/v1/remote-app`,
+      airframeName: 'A380-842',
+      clientName: 'A380X',
+      instrumentsMetadataFile: '/VFS/a380x_instruments_metadata.json',
+      fileDownloadBasePath: '/Pages/VCockpit/Instruments/A380X/',
+    });
 
     if (isMsfs2024()) {
       NavigationDatabaseService.activeDatabase = new NavigationDatabase(this.bus, NavigationDatabaseBackend.Msfs);
@@ -206,6 +217,7 @@ class ExtrasHost extends BaseInstrument {
     }
 
     this.backplane.onUpdate();
+    this.remoteClient.update();
   }
 }
 

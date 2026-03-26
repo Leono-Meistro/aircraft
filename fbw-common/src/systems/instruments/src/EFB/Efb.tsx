@@ -2,7 +2,7 @@
 // Copyright (c) 2023-2025 FlyByWire Simulations
 // SPDX-License-Identifier: GPL-3.0
 
-import React, { useContext, useEffect, useState } from 'react';
+import React, { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChecklistJsonDefinition,
   FailureDefinition,
@@ -21,7 +21,7 @@ import {
 
 import { Provider } from 'react-redux';
 import { customAlphabet } from 'nanoid';
-import { Redirect, Route, Switch, useHistory } from 'react-router-dom';
+import { Redirect, Route, Switch, useHistory, useLocation } from 'react-router-dom';
 import { Battery } from 'react-bootstrap-icons';
 import { ToastContainer } from 'react-toastify';
 import { distanceTo } from 'msfs-geo';
@@ -55,13 +55,20 @@ import { Presets } from './Presets/Presets';
 import { clearEfbState, store, useAppDispatch, useAppSelector } from './Store/store';
 import { setFlightPlanProgress } from './Store/features/flightProgress';
 import { Checklists, setAutomaticItemStates } from './Checklists/Checklists';
-import { setAircraftChecklists, addTrackingChecklists } from './Store/features/checklists';
+import { setAircraftChecklists, addTrackingChecklists, resetTrackingChecklists } from './Store/features/checklists';
 import { FlyPadPage } from './Settings/Pages/FlyPadPage';
 import { NavigraphAuthProvider } from '../react/navigraph';
 import { EventBus } from '@microsoft/msfs-sdk';
 import { TroubleshootingContextProvider } from './TroubleshootingContext';
 import { checkFileHashes } from './Utils/fileHashes';
 import { setFileHashMismatches } from './Store/features/fileHashes';
+import {
+  attachRemoteFlypadHistory,
+  installRemoteFlypadLink,
+  isRemoteFlypadMirror,
+  requestRemoteFlypadSnapshot,
+  updateRemoteFlypadRoute,
+} from './RemoteFlypadLink';
 
 // './Assets/Efb.scss' is imported by the aircraft EFB instrument the wraps this file
 import './Assets/Theme.css';
@@ -77,6 +84,8 @@ export interface EfbWrapperProps {
 }
 
 export const EfbWrapper: React.FC<EfbWrapperProps> = ({ failures, aircraftSetup, eventBus }) => {
+  const setupCompletedRef = useRef(false);
+
   const setSessionId = () => {
     const ALPHABET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ';
     const SESSION_ID_LENGTH = 14;
@@ -86,6 +95,10 @@ export const EfbWrapper: React.FC<EfbWrapperProps> = ({ failures, aircraftSetup,
     NXDataStore.setLegacy('A32NX_SENTRY_SESSION_ID', generatedSessionID);
   };
   const [aircraftChecklists, setAircraftChecklists] = useState<ChecklistJsonDefinition[]>([]);
+
+  useEffect(() => {
+    installRemoteFlypadLink();
+  }, []);
 
   useEffect(() => {
     UniversalConfigProvider.fetchAirframeInfo(process.env.AIRCRAFT_PROJECT_PREFIX, process.env.AIRCRAFT_VARIANT).then(
@@ -111,28 +124,37 @@ export const EfbWrapper: React.FC<EfbWrapperProps> = ({ failures, aircraftSetup,
       });
   }, []);
 
-  const setup = () => {
-    aircraftSetup?.();
+  useEffect(() => {
+    const setup = () => {
+      if (setupCompletedRef.current) {
+        return;
+      }
 
-    syncSettingsFromPersistentStorage(globalSyncedSettings);
-    migrateSettings();
-    setSessionId();
+      setupCompletedRef.current = true;
+      aircraftSetup?.();
 
-    // Needed to fetch METARs from the sim
-    RegisterViewListener(
-      'JS_LISTENER_FACILITY',
-      () => {
-        console.log('JS_LISTENER_FACILITY registered.');
-      },
-      true,
-    );
-  };
+      syncSettingsFromPersistentStorage(globalSyncedSettings);
+      migrateSettings();
+      setSessionId();
 
-  if (process.env.VITE_BUILD) {
-    window.addEventListener('AceInitialized', setup);
-  } else {
+      // Needed to fetch METARs from the sim
+      RegisterViewListener(
+        'JS_LISTENER_FACILITY',
+        () => {
+          console.log('JS_LISTENER_FACILITY registered.');
+        },
+        true,
+      );
+    };
+
+    if (process.env.VITE_BUILD) {
+      window.addEventListener('AceInitialized', setup);
+      return () => window.removeEventListener('AceInitialized', setup);
+    }
+
     setup();
-  }
+    return undefined;
+  }, [aircraftSetup]);
 
   return (
     <Provider store={store}>
@@ -185,6 +207,7 @@ interface EfbProps {
 }
 
 export const Efb: React.FC<EfbProps> = ({ aircraftChecklistsProp }) => {
+  const remoteFlypadMirror = isRemoteFlypadMirror();
   const [powerState, setPowerState] = useState<PowerStates>(PowerStates.SHUTOFF);
   const [absoluteTime] = useSimVar('E:ABSOLUTE TIME', 'seconds', 5000);
   const [, setBrightness] = useSimVar('L:A32NX_EFB_BRIGHTNESS', 'number');
@@ -196,7 +219,9 @@ export const Efb: React.FC<EfbProps> = ({ aircraftChecklistsProp }) => {
 
   // Set the aircraft checklists received via component props in the redux store, so they can be
   // accessed by other EFB components
-  dispatch(setAircraftChecklists(aircraftChecklistsProp));
+  useEffect(() => {
+    dispatch(setAircraftChecklists(aircraftChecklistsProp));
+  }, [aircraftChecklistsProp, dispatch]);
 
   const [dc2BusIsPowered] = useSimVar('L:A32NX_ELEC_DC_2_BUS_IS_POWERED', 'bool');
   const [batteryLevel, setBatteryLevel] = useState<BatteryStatus>({
@@ -226,17 +251,132 @@ export const Efb: React.FC<EfbProps> = ({ aircraftChecklistsProp }) => {
   const { showModal } = useModals();
 
   const history = useHistory();
+  const location = useLocation();
+  const currentRoute = `${location.pathname}${location.search}${location.hash}`;
+  const isApplyingRemoteFlypadRouteRef = useRef(false);
+  const remoteFlypadInstanceIdRef = useRef(
+    `${process.env.AIRCRAFT_PROJECT_PREFIX ?? 'fbw'}-remote-${Math.random().toString(36).slice(2, 10)}`,
+  );
+  const lastObservedRouteRef = useRef(currentRoute);
+  const lastHandledRemoteRouteSyncRef = useRef('');
 
   const { hashFile, hashSeed } = useContext(AircraftContext);
+  const [remoteFlypadRouteSync, setRemoteFlypadRouteSync] = usePersistentProperty('REMOTE_FLYPAD_ROUTE_SYNC', '');
+  const parsedRemoteFlypadRouteSync = useMemo(() => {
+    if (!remoteFlypadRouteSync) {
+      return undefined;
+    }
+
+    try {
+      return JSON.parse(remoteFlypadRouteSync) as {
+        pathname?: string;
+        source?: string;
+        updatedAt?: number;
+      };
+    } catch {
+      return undefined;
+    }
+  }, [remoteFlypadRouteSync]);
+
+  useEffect(() => {
+    attachRemoteFlypadHistory(history, currentRoute);
+
+    if (remoteFlypadMirror) {
+      requestRemoteFlypadSnapshot();
+    }
+  }, [history, remoteFlypadMirror]);
+
+  useEffect(() => {
+    updateRemoteFlypadRoute(currentRoute);
+  }, [currentRoute]);
 
   useEffect(() => {
     document.documentElement.classList.add(`theme-${theme}`, 'animationsEnabled');
+
+    if (remoteFlypadMirror) {
+      return;
+    }
 
     // Check the critical file hashes and store the result for later use
     if (hashFile) {
       checkFileHashes(hashFile, hashSeed).then((mismatches) => dispatch(setFileHashMismatches(mismatches)));
     }
-  }, []);
+  }, [dispatch, hashFile, hashSeed, remoteFlypadMirror, theme]);
+
+  useEffect(() => {
+    if (remoteFlypadMirror) {
+      return;
+    }
+
+    const remotePath = parsedRemoteFlypadRouteSync?.pathname;
+    const remoteSource = parsedRemoteFlypadRouteSync?.source;
+    const remoteUpdatedAt = Number(parsedRemoteFlypadRouteSync?.updatedAt ?? 0);
+
+    if (!remotePath || remoteSource === remoteFlypadInstanceIdRef.current) {
+      return;
+    }
+
+    const remoteSignature = `${remoteSource ?? 'remote'}:${remoteUpdatedAt}:${remotePath}`;
+
+    if (lastHandledRemoteRouteSyncRef.current === remoteSignature) {
+      return;
+    }
+
+    lastHandledRemoteRouteSyncRef.current = remoteSignature;
+
+    if (remotePath === currentRoute) {
+      lastObservedRouteRef.current = currentRoute;
+      return;
+    }
+
+    isApplyingRemoteFlypadRouteRef.current = true;
+    history.replace(remotePath);
+  }, [currentRoute, history, parsedRemoteFlypadRouteSync, remoteFlypadMirror]);
+
+  useEffect(() => {
+    if (remoteFlypadMirror) {
+      return;
+    }
+
+    if (lastObservedRouteRef.current === currentRoute) {
+      return;
+    }
+
+    lastObservedRouteRef.current = currentRoute;
+
+    if (isApplyingRemoteFlypadRouteRef.current) {
+      isApplyingRemoteFlypadRouteRef.current = false;
+      return;
+    }
+
+    const nextRouteSync = JSON.stringify({
+      pathname: currentRoute,
+      source: remoteFlypadInstanceIdRef.current,
+      updatedAt: Date.now(),
+    });
+
+    if (remoteFlypadRouteSync !== nextRouteSync) {
+      setRemoteFlypadRouteSync(nextRouteSync);
+    }
+  }, [currentRoute, remoteFlypadMirror, remoteFlypadRouteSync, setRemoteFlypadRouteSync]);
+
+  useEffect(() => {
+    if (remoteFlypadMirror) {
+      return;
+    }
+
+    if (remoteFlypadRouteSync) {
+      return;
+    }
+
+    const initialRouteSync = JSON.stringify({
+      pathname: currentRoute,
+      source: remoteFlypadInstanceIdRef.current,
+      updatedAt: Date.now(),
+    });
+
+    setRemoteFlypadRouteSync(initialRouteSync);
+  }, [currentRoute, remoteFlypadMirror, remoteFlypadRouteSync, setRemoteFlypadRouteSync]);
 
   useEffect(() => {
     const remainingDistance = distanceTo({ lat, long }, { lat: arrivingPosLat, long: arrivingPosLong });
@@ -336,9 +476,19 @@ export const Efb: React.FC<EfbProps> = ({ aircraftChecklistsProp }) => {
     if (powerState === PowerStates.SHUTOFF) {
       dispatch(clearEfbState());
     } else if (powerState === PowerStates.LOADED) {
-      const checklistItemsEmpty = checklists.every((checklist) => !checklist.items.length);
-      if (checklistItemsEmpty) {
+      const shouldInitializeChecklists =
+        aircraftChecklistsProp.length > 0 &&
+        (checklists.length !== aircraftChecklistsProp.length ||
+          checklists.some(
+            (checklist, index) =>
+              checklist.name !== aircraftChecklistsProp[index]?.name ||
+              checklist.items.length !== aircraftChecklistsProp[index]?.items.length,
+          ));
+
+      if (shouldInitializeChecklists) {
         console.log('Initializing aircraft checklists');
+        dispatch(resetTrackingChecklists());
+
         // for each aircraft checklist, create a tracking checklist,
         // add it to the store and create its tracking items
         aircraftChecklistsProp.forEach((checklist, index) => {
@@ -355,7 +505,7 @@ export const Efb: React.FC<EfbProps> = ({ aircraftChecklistsProp }) => {
         });
       }
     }
-  }, [powerState]);
+  }, [aircraftChecklistsProp, checklists, dispatch, powerState]);
   // If the user has activated the autofill of checklists, setAutomaticItemStates will retrieve current aircraft states
   // where appropriate and set checklists items to "completed" automatically
   const [autoFillChecklists] = usePersistentNumberProperty('EFB_AUTOFILL_CHECKLISTS', 0);

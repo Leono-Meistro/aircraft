@@ -10,6 +10,7 @@ import {
   ExtrasSimVarPublisher,
   FlightDeckBounds,
   GPUManagement,
+  getSimBridgeUrl,
   GroundSupportPublisher,
   isMsfs2024,
   GsxSimVarPublisher,
@@ -20,6 +21,7 @@ import {
   NotificationManager,
   PilotSeatManager,
   PilotSeatPublisher,
+  RemoteClient,
   TelexCheck,
 } from '@flybywiresim/fbw-sdk';
 import { PushbuttonCheck } from 'extras-host/modules/pushbutton_check/PushbuttonCheck';
@@ -108,6 +110,8 @@ class ExtrasHost extends BaseInstrument {
 
   private readonly gsxSync = new GsxSyncA32NX(this.bus);
 
+  private readonly remoteClient: RemoteClient;
+
   /**
    * "mainmenu" = 0
    * "loading" = 1
@@ -140,6 +144,13 @@ class ExtrasHost extends BaseInstrument {
 
     this.versionCheck = new VersionCheck(aircraftProjectPrefix, this.bus);
     this.aircraftSync = new AircraftSync(aircraftProjectPrefix, this.bus);
+    this.remoteClient = new RemoteClient({
+      websocketUrl: () => `${getSimBridgeUrl().replace(/^http/, 'ws')}/interfaces/v1/remote-app`,
+      airframeName: 'A320-251N',
+      clientName: 'A32NX',
+      instrumentsMetadataFile: '/VFS/a32nx_instruments_metadata.json',
+      fileDownloadBasePath: '/Pages/VCockpit/Instruments/A32NX/',
+    });
 
     if (!isMsfs2024()) {
       this.flightPlanAsoboSync = new FlightPlanAsoboSync(this.bus);
@@ -212,6 +223,7 @@ class ExtrasHost extends BaseInstrument {
     this.aircraftSync.update();
 
     this.backplane.onUpdate();
+    this.remoteClient.update();
   }
 }
 

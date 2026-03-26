@@ -18,14 +18,19 @@ interface ChecklistItemComponentProps {
 
 export const ChecklistItemComponent = ({ item, index }: ChecklistItemComponentProps) => {
   const dispatch = useAppDispatch();
-  const { selectedChecklistIndex, checklists } = useAppSelector((state) => state.trackingChecklists);
+  const { selectedChecklistIndex, checklists, aircraftChecklists } = useAppSelector((state) => state.trackingChecklists);
+  const selectedChecklist = checklists[selectedChecklistIndex];
+
+  if (!selectedChecklist) {
+    return null;
+  }
 
   const [checklistShake, setChecklistShake] = useState(false);
   const [autoFillChecklists] = usePersistentNumberProperty('EFB_AUTOFILL_CHECKLISTS', 0);
 
-  const isItemCompleted = checklists[selectedChecklistIndex].items[index]?.completed;
+  const isItemCompleted = selectedChecklist.items[index]?.completed;
 
-  const firstIncompleteIdx = checklists[selectedChecklistIndex].items.findIndex((item) => {
+  const firstIncompleteIdx = selectedChecklist.items.findIndex((item) => {
     if (autoFillChecklists) return !item.completed && !item.hasCondition;
     return !item.completed;
   });
@@ -37,7 +42,7 @@ export const ChecklistItemComponent = ({ item, index }: ChecklistItemComponentPr
   const isAnyItemType = isListItem || isSublistItem;
   const isSubListHeader = item.type !== undefined && item.type === 'SUBLISTHEADER';
 
-  const itemCheckedAfterIncompleteItems = checklists[selectedChecklistIndex].items
+  const itemCheckedAfterIncompleteItems = selectedChecklist.items
     .slice(firstIncompleteIdx)
     .some((item) => item.completed && (autoFillChecklists ? !item.hasCondition : true));
   const itemImproperlyUnchecked = index === firstIncompleteIdx && itemCheckedAfterIncompleteItems;
@@ -62,7 +67,7 @@ export const ChecklistItemComponent = ({ item, index }: ChecklistItemComponentPr
     }
   }, [autoItemTouches]);
 
-  const relevantChecklistIndices = getRelevantChecklistIndices(); // relevant for the current flight phase
+  const relevantChecklistIndices = getRelevantChecklistIndices(aircraftChecklists); // relevant for the current flight phase
   const firstRelevantUnmarkedIdx = checklists.findIndex(
     (cl, clIndex) => relevantChecklistIndices.includes(clIndex) && !cl.markedCompleted,
   );

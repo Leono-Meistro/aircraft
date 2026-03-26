@@ -3,7 +3,8 @@ const postCssPlugin = require('esbuild-style-plugin-v2');
 const tailwind = require('tailwindcss');
 const postCssColorFunctionalNotation = require('postcss-color-functional-notation');
 const postCssInset = require('postcss-inset');
-const { typecheckingPlugin } = require('#build-utils');
+const path = require('path');
+const { generateInstrumentsMetadata, typecheckingPlugin } = require('#build-utils');
 
 // process.env.FBW_TYPECHECK = "1";
 
@@ -45,13 +46,15 @@ module.exports = {
     reactInstrument('ISIS'),
     reactInstrument('BAT'),
     reactInstrument('ATC'),
-    reactInstrument('EFB', ['/Pages/VCockpit/Instruments/Shared/Map/MapInstrument.html']),
+    reactInstrument('EFB', ['/Pages/VCockpit/Instruments/Shared/Map/MapInstrument.html'], [1430, 1000], true),
   ],
 };
 
-function msfsAvionicsInstrument(name, index = 'instrument.tsx') {
+function msfsAvionicsInstrument(name, index = 'instrument.tsx', dimensions, makeAvailableAsRemote = false) {
   return {
     name,
+    dimensions: dimensions ? { width: dimensions[0], height: dimensions[1] } : undefined,
+    makeAvailableAsRemote,
     index: `src/systems/instruments/src/${name}/${index}`,
     simulatorPackage: {
       type: 'baseInstrument',
@@ -63,9 +66,11 @@ function msfsAvionicsInstrument(name, index = 'instrument.tsx') {
   };
 }
 
-function reactInstrument(name, additionalImports) {
+function reactInstrument(name, additionalImports, dimensions, makeAvailableAsRemote = false) {
   return {
     name,
+    dimensions: dimensions ? { width: dimensions[0], height: dimensions[1] } : undefined,
+    makeAvailableAsRemote,
     index: `src/systems/instruments/src/${name}/index.tsx`,
     simulatorPackage: {
       type: 'react',
@@ -75,3 +80,5 @@ function reactInstrument(name, additionalImports) {
     },
   };
 }
+
+void generateInstrumentsMetadata(module.exports.instruments, module.exports.packageName, path.join(__dirname, module.exports.packageDir));

@@ -17,6 +17,7 @@ import { t, TooltipWrapper, initialState, useTroubleshooting, pathify } from '@f
 import { BatteryStatus } from './BatteryStatus';
 import { useAppSelector } from '../Store/store';
 import { QuickControls } from './QuickControls';
+import { isRemoteFlypadMirror } from '../RemoteFlypadLink';
 
 interface StatusBarProps {
   batteryLevel: number;
@@ -24,6 +25,7 @@ interface StatusBarProps {
 }
 
 export const StatusBar = ({ batteryLevel, isCharging }: StatusBarProps) => {
+  const remoteFlypadMirror = isRemoteFlypadMirror();
   const [currentUTC] = useSimVar('E:ZULU TIME', 'seconds');
   const [currentLocalTime] = useSimVar('E:LOCAL TIME', 'seconds');
   const [dayOfWeek] = useSimVar('E:ZULU DAY OF WEEK', 'number');
@@ -91,7 +93,7 @@ export const StatusBar = ({ batteryLevel, isCharging }: StatusBarProps) => {
 
   const history = useHistory();
 
-  const hasTroubleshootingIssue = fileHashMismatches.length > 0 || troubleshootingLog.length > 0;
+  const hasTroubleshootingIssue = fileHashMismatches.length > 0 || (!remoteFlypadMirror && troubleshootingLog.length > 0);
 
   const [showSchedTimes, setShowSchedTimes] = useState(false);
 

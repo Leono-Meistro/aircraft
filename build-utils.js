@@ -2,26 +2,26 @@ const dotenv = require("dotenv");
 const path = require("path");
 const childProcess = require("child_process");
 const fs = require("fs");
+const fsp = require("fs/promises");
 
 function defineEnvVars() {
     dotenv.config({ path: '.env.local' });
     dotenv.config();
 
     const defines = {};
+    const validIdentifierPattern = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
     for (const envVar of Object.keys(process.env)) {
-        const value = process.env[envVar].trim();
-
-        let replacement;
-        if (value.trim() === 'true' || value.trim() === 'false') {
-            replacement = value;
-        } else if (!Number.isNaN(parseFloat(value))) {
-            replacement = parseFloat(value).toString();
-        } else {
-            replacement = `"${value}"`;
+        if (!validIdentifierPattern.test(envVar)) {
+            continue;
         }
 
-        defines[`process.env.${envVar}`] = replacement;
+        const value = process.env[envVar];
+        if (typeof value !== 'string') {
+            continue;
+        }
+
+        defines[`process.env.${envVar}`] = JSON.stringify(value);
     }
 
     return defines;
@@ -144,3 +144,40 @@ function typecheckingPlugin() {
 }
 
 module.exports.typecheckingPlugin = typecheckingPlugin;
+
+/**
+ * @param {Array<{
+ *   name: string,
+ *   dimensions?: { width: number, height: number },
+ *   makeAvailableAsRemote?: boolean,
+ *   simulatorPackage: { fileName: string }
+ * }>} instruments
+ * @param {string} packageName
+ * @param {string} outDir
+ */
+async function generateInstrumentsMetadata(instruments, packageName, outDir) {
+    await fsp.mkdir(outDir, { recursive: true });
+
+    const data = instruments
+        .filter((instrument) => instrument.makeAvailableAsRemote === true)
+        .map((instrument) => ({
+            instrumentID: instrument.name,
+            dimensions: instrument.dimensions ?? { width: 0, height: 0 },
+            gauges: [
+                {
+                    name: instrument.name,
+                    bundles: {
+                        js: `/Pages/VCockpit/Instruments/${packageName}/${instrument.name}/${instrument.simulatorPackage.fileName}.js`,
+                        css: `/Pages/VCockpit/Instruments/${packageName}/${instrument.name}/${instrument.simulatorPackage.fileName}.css`,
+                    },
+                },
+            ],
+        }));
+
+    await fsp.writeFile(
+        path.join(outDir, `${packageName.toLowerCase()}_instruments_metadata.json`),
+        JSON.stringify({ protocolVersion: 0, data }, null, 4),
+    );
+}
+
+module.exports.generateInstrumentsMetadata = generateInstrumentsMetadata;

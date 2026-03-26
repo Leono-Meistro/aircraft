@@ -28,6 +28,7 @@ export type RootState = ReturnType<typeof combinedReducer>;
 export type AppDispatch = typeof store.dispatch;
 
 export const EFB_CLEAR_STATE = 'EFB_CLEAR_STATE';
+export const EFB_REPLACE_STATE = 'EFB_REPLACE_STATE';
 
 const combinedReducer = combineReducers({
   todCalculator: todCalculatorReducer,
@@ -49,8 +50,12 @@ const combinedReducer = combineReducers({
 });
 
 const rootReducer: Reducer = (state: RootState, action: AnyAction) => {
+  if (action.type === EFB_REPLACE_STATE) {
+    return combinedReducer(action.payload as RootState, { type: '@@EFB/REPLACE_STATE' });
+  }
+
   if (action.type === EFB_CLEAR_STATE) {
-    for (const key in state) {
+    for (const key in state ?? {}) {
       // TODO: Exclude checklist from state clear, while resetting all items to un-completed.
       // Items to exclude from state clear
       if (key !== 'config') {
@@ -63,6 +68,7 @@ const rootReducer: Reducer = (state: RootState, action: AnyAction) => {
 };
 
 export const clearEfbState = createAction(EFB_CLEAR_STATE);
+export const replaceEfbState = createAction<RootState>(EFB_REPLACE_STATE);
 
 export const store = configureStore({
   reducer: rootReducer,
